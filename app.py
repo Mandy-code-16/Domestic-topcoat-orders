@@ -179,7 +179,7 @@ def supplier_colors(a):
     d[GROUP_RANK]=d.groupby([VENDOR,COLOR]).cumcount()+1
     return d.loc[d[GROUP_RANK]<=3,[VENDOR,COLOR,GROUP_RANK,CODE,RESIN,N,'Last Production Date']],a.loc[~valid].copy()
 
-def color_panel(d,missing):
+def color_panel(d,missing,show_notes=True):
     html="""<style>
     .sg9{background:#fff;color:#19384d;font:14px/1.35 Arial,sans-serif;margin:16px 0;overflow-x:auto}
     .sg9 p{font-size:13px;color:#475b70;padding:6px 4px;margin:0;break-after:avoid}
@@ -194,8 +194,10 @@ def color_panel(d,missing):
     @media print{.sg9{overflow:visible;font-size:9pt;margin:8px 0}
     .sg9 table{min-width:0;margin-bottom:12px}.sg9 th,.sg9 td{padding:4px 3px}
     .sg9 thead tr:first-child th{font-size:11pt;padding:5px}.sg9 p{font-size:9pt}}
-    </style><div class="sg9"><p>Top 3 codes per supplier and color group by distinct domestic orders. Ties are sorted by active months, then by code. Bars use the same scale within each supplier.</p>"""
-    if missing:
+    </style><div class="sg9">"""
+    if show_notes:
+        html+="""<p>Top 3 codes per supplier and color group by distinct domestic orders. Ties are sorted by active months, then by code. Bars use the same scale within each supplier.</p>"""
+    if show_notes and missing:
         html+=f'<p>Codes excluded from this section due to an unverified supplier or color group: {missing}.</p>'
     for supplier,group in d.groupby(VENDOR,sort=True):
         peak=group[N].max()
@@ -227,7 +229,7 @@ def report(x,scope):
     leaders,unverified=supplier_colors(rank(x))
     html="""<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Top 3 by Supplier &amp; Color</title>
+    <title>Top 3 Topcoat Codes by Domestic Order Count</title>
     <style>
     *{box-sizing:border-box}body{margin:24px auto;padding:0 20px;max-width:1100px;color:#19384d;font:14px/1.3 Arial,sans-serif}
     h1{font-size:26px;border-bottom:3px solid #147d79;padding-bottom:10px;margin:0}
@@ -236,12 +238,12 @@ def report(x,scope):
     @media print{*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
     body{margin:0;padding:0;font-size:10pt}h1{font-size:16pt;padding-bottom:4px}
     tr{break-inside:avoid}thead{break-after:avoid}}
-    </style></head><body><h1>Top 3 by Supplier &amp; Color</h1>"""
+    </style></head><body><h1>Top 3 Topcoat Codes by Domestic Order Count</h1>"""
     html+=f'<p><strong>Resin System: {escape(resin[0])} &nbsp; / &nbsp; Analysis Period: {period_text(x)}</strong></p>'
     html+=f'<p>{escape(scope)}</p>'
     if x['_date'].isna().any():
         html+='<p>Orders without production dates are counted. Dates shown use valid records only.</p>'
-    html+=color_panel(leaders,len(unverified))
+    html+=color_panel(leaders,len(unverified),show_notes=False)
     if leaders.empty:
         html+='<p>No verified supplier and color combinations match the filters.</p>'
     return (html+'</body></html>').encode('utf-8')
