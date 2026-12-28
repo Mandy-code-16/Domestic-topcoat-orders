@@ -130,29 +130,61 @@ def remove_dummy(df,flags):
     ids=df.loc[df[ORDER].str.startswith('D') & df['DUMMY_CODE'].isin(flags),ORDER].unique()
     return df.loc[~df[ORDER].isin(ids)].copy(),len(ids)
 
-def report(x,a,b,leaders,top,minimum,months,code,orders,flags,excluded,scope):
-    h=lambda x:escape(str(x))
-    def table(d):
-        if d.empty:return '<p>No matching records.</p>'
-        return d.to_html(index=False,border=0,na_rep='-',escape=True,float_format=lambda n:f'{n:.2f}')
-    def bars(d,label):
-        if d.empty:return ''
-        maximum=max(1,int(d[N].max()))
-        return ''.join(f'<div class="row"><span>{h(k)}</span><div><i style="width:{100*n/maximum:.3f}%"></i></div><b>{int(n):,}</b></div>' for k,n in zip(d[label],d[N]))
-    html="""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Domestic topcoat orders</title>
-<style>body{font:14px/1.45 Arial,sans-serif;color:#16354b;margin:3% auto;max-width:1150px;padding:0 18px}h1{border-bottom:3px solid #11786f;padding-bottom:10px}h2{margin-top:26px;break-after:avoid}p{color:#40596b}table{border-collapse:collapse;width:100%;font-size:12px;margin:15px 0 25px}th,td{text-align:left;padding:6px;overflow-wrap:anywhere;border-bottom:1px solid #dae4e8}th{color:white;background:#214964}tr:nth-child(even){background:#f0f6f7}.row{display:grid;grid-template-columns:30% 1fr 60px;gap:10px;align-items:center;margin:5px 0;overflow-wrap:anywhere}.row div{background:#edf3f4}.row i{display:block;border-top:12px solid #11786f}.row b{text-align:right}tr,.row{break-inside:avoid}section{overflow:auto}strong{color:#11786f}@page{size:A4 landscape;margin:11mm}@media print{*{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{margin:0;padding:0;font-size:10pt}section{overflow:visible}table{font-size:8pt;table-layout:fixed}thead{display:table-header-group}.new{break-before:page}}</style><body><h1>Domestic orders by topcoat code</h1>"""
-    total=x[ORDER].nunique()
-    covered=x.loc[x[CODE].isin(b[CODE]),ORDER].nunique()
-    html+=f'<p>{h(scope)}</p><p>Dummy flags: {h(", ".join(flags) or "None")}. Excluded {excluded:,} distinct domestic orders across all uploads before filtering. Each order counts once per code.</p>'
-    html+=f'<strong>{total:,} domestic orders &nbsp; / &nbsp; {len(a):,} codes &nbsp; / &nbsp; {len(leaders[VENDOR].unique())} identified suppliers</strong>'
-    html+=f'<h2>Overall ranking</h2><p>At least {minimum} orders and {months} active months. {len(b)} codes cover {covered:,} of {total:,} orders ({covered/total:.2%}). The chart shows up to {top} qualifying codes by order count.</p>'
-    html+='<p>Each order contributes to its earliest production month per code in the filtered period. Supplier share uses distinct orders within each supplier. Shares can overlap.</p>'
-    html+=bars(b.head(top),CODE)+'<section>'+table(b)+'</section>'
-    html+='<h2 class="new">Top codes by supplier</h2><p>All first-place ties are included, regardless of shortlist thresholds. Bars show distinct orders.</p>'
-    html+=bars(leaders.assign(Label=leaders[VENDOR]+' / '+leaders[CODE]),'Label')+table(leaders[[VENDOR,CODE,RESIN,COLOR,N,MONTHS,SHARE]])
-    trend=x[x[CODE]==code].groupby(ORDER)['_date'].min().dropna().dt.strftime('%Y-%m').value_counts().sort_index().rename_axis('Month').rename(N).reset_index()
-    html+=f'<h2 class="new">Order details for {h(code)}</h2><p>{orders[ORDER].nunique():,} distinct orders. The chart shows orders by first production month. Undated orders are omitted from the chart. The table lists source records, including repeated orders.</p>'
-    html+=bars(trend,'Month')+'<section>'+table(orders)+'</section><h2 class="new">Full ranking before shortlist thresholds</h2>'+table(a)
+def report(x,a,scope):
+    """Report fixed-size lists from the full filtered ranking, with one chart per table."""
+    h=lambda v:escape(str(v))
+    last='Last Production Date'
+    columns=['Overall Rank',VENDOR,POS,CODE,RESIN,COLOR,N,last]
+    known=a.loc[a[VENDOR]!=UNKNOWN]
+    def block(title,rows,overall=False):
+        peak=max(1,int(rows[N].max()))
+        chart=''.join(
+            f'<tr><td>{h(key)}</td><td><div><i style="width:{100*count/peak:.4f}%"></i></div></td><td>{count:,}</td></tr>'
+            for key,count in zip(rows[CODE],rows[N]))
+        fields=columns if overall else [POS,CODE,RESIN,COLOR,N,last]
+        widths=[10,21,10,15,10,11,8,15] if overall else [12,20,15,19,12,22]
+        colgroup=''.join(f'<col style="width:{w}%">' for w in widths)
+        names={CODE:'Topcoat Code'}
+        head=''.join(f'<th>{h(names.get(c,c))}</th>' for c in fields)
+        body=''.join('<tr>'+''.join('<td>'+('—' if pd.isna(v) else h(v))+'</td>' for v in row)+'</tr>'
+                     for row in rows[fields].itertuples(index=False,name=None))
+        return f"""<section><h2>{h(title)}</h2>
+        <table class="bars" aria-label="Distinct domestic orders per code"><tbody>{chart}</tbody></table>
+        <table class="data"><colgroup>{colgroup}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>"""
+    html="""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Domestic orders by topcoat code</title>
+    <style>
+    *{box-sizing:border-box}body{margin:24px auto;padding:0 20px;max-width:1100px;color:#19384d;font:14px/1.3 Arial,sans-serif}
+    h1{font-size:26px;border-bottom:3px solid #147d79;padding-bottom:10px;margin:0}
+    p{color:#486478;margin:9px 0}strong{color:#076e68}h2{font-size:18px;margin:22px 0 10px}
+    section{overflow-x:auto}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:720px;font-size:13px}
+    .bars td{padding:3px 0}.bars td:first-child{width:18%}.bars td:last-child{width:8%;text-align:right;font-weight:bold}
+    .bars div{background:#ecf2f5}.bars i{display:block;border-top:11px solid #147d79}
+    .data{margin:14px 0 20px}.data th{background:#204962;color:white;text-align:left}
+    .data td,.data th{padding:6px 5px;overflow-wrap:break-word;border-bottom:1px solid #dae5eb}
+    .data tr:nth-child(even){background:#eef5f7}
+    .data td:nth-last-child(2),.data th:nth-last-child(2){text-align:right}
+    .data td:last-child{white-space:nowrap}.bars td:first-child{overflow-wrap:anywhere}
+    @page{size:A4 portrait;margin:10mm}
+    @media print{*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+    body{margin:0;padding:0;font-size:10pt}h1{font-size:16pt;padding-bottom:4px}h2{font-size:12pt;margin:12px 0 6px}
+    table{min-width:0;font-size:9pt}.bars td{padding:1px 0}.bars i{border-width:8px}
+    .data{margin:9px 0}.data td,.data th{padding:2px 3px}
+    section{overflow:visible}tr,h2{break-inside:avoid}h2{break-after:avoid}
+    article{break-before:page}article section{break-inside:avoid;padding:4mm 0}
+    article table{font-size:10pt}article .data td,article .data th{padding:5px}article .bars td{padding:4px 0}}
+    </style></head><body><h1>Domestic orders by topcoat code</h1>"""
+    html+=f'<p>{h(scope)}</p><strong>{x[ORDER].nunique():,} domestic orders &nbsp; / &nbsp; {len(a):,} codes &nbsp; / &nbsp; {known[VENDOR].nunique()} identified suppliers</strong>'
+    html+=block(f'Top {min(20,len(a))} topcoat codes by order count',a.head(20),True)
+    for i,(supplier,group) in enumerate(known.groupby(VENDOR,sort=True)):
+        if i%2==0:
+            html+='<article>'
+        html+=block(f'{supplier} — Top {min(5,len(group))} by order count',group.head(5))
+        if i%2==1:
+            html+='</article>'
+    if known[VENDOR].nunique()%2:
+        html+='</article>'
     return (html+'</body></html>').encode('utf-8')
 
 def main():
@@ -290,9 +322,9 @@ def main():
         st.dataframe(orders,hide_index=True,width='stretch')
         export(orders,'orders for this code','orders')
     st.divider()
-    st.caption('The report includes the shortlist, supplier leaders, full ranking and order details for the selected code, including customer names. Open in a browser to print or save as PDF.')
+    st.caption('Report: top 20 overall and top 5 for each identified supplier. Sidebar filters apply. Chart size and shortlist minimums do not affect the report.')
     if st.checkbox('Prepare report'):
-        data=report(x,a,b,leaders,top,minimum,months,code,orders,flags,excluded,' | '.join(scope))
+        data=report(x,a,' | '.join(scope))
         st.download_button('Download Report',data,'Domestic_Topcoat_Report.html','text/html')
 if __name__=='__main__':
     main()
