@@ -130,7 +130,47 @@ def remove_dummy(df,flags):
     ids=df.loc[df[ORDER].str.startswith('D') & df['DUMMY_CODE'].isin(flags),ORDER].unique()
     return df.loc[~df[ORDER].isin(ids)].copy(),len(ids)
 
-def report(x,a,scope):
+def annual_top5(frame):
+    valid=frame.loc[frame['_date'].notna(),[ORDER,CODE,VENDOR,COLOR,'_date']].copy()
+    valid['Year']=valid['_date'].dt.year
+    first=valid.groupby(['Year',CODE,VENDOR,COLOR,ORDER],as_index=False)['_date'].min()
+    first[MONTHS]=first['_date'].dt.month
+    out=first.groupby(['Year',CODE,VENDOR,COLOR]).agg(**{N:(ORDER,'size'),MONTHS:(MONTHS,'nunique')}).reset_index()
+    out=out.sort_values(['Year',N,MONTHS,CODE],ascending=[True,False,False,True])
+    out['Rank']=out.groupby('Year').cumcount()+1
+    return out.loc[out['Rank']<=5,['Year','Rank',CODE,VENDOR,COLOR,N,MONTHS]]
+
+def annual_chart(data):
+    if data.empty:
+        return '<p>No valid production dates for the annual ranking.</p>'
+    peak=int(data[N].max())
+    h=lambda v:escape(str(v))
+    markup="""<style>
+    .yr5{font:14px/1.35 Arial,sans-serif;color:#18364b;background:white;padding:12px 16px;margin:14px 0}
+    .yr5 h2{font-size:20px;margin:0 0 7px}.yr5 p{font-size:13px;color:#485f70;margin:5px 0 12px}
+    .yr5 .yearblock{break-inside:avoid;page-break-inside:avoid;margin:0 0 16px;overflow-x:auto}
+    .yr5 h3{font-size:17px;margin:0;padding:7px 0;color:#116963;border-bottom:2px solid #147d79}
+    .yr5 table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:610px;font:inherit}
+    .yr5 th,.yr5 td{text-align:left;overflow-wrap:anywhere;border-bottom:1px solid #dae5eb;padding:7px 4px}
+    .yr5 th{font-size:12px;color:#40596b;background:#f0f5f8}
+    .yr5 td:last-child{text-align:right;font-weight:bold}.yr5 .rail{background:#e2edf0}
+    .yr5 .rail i{display:block;border-top:13px solid #147d79}
+    @media print{.yr5{padding:0;margin:10px 0;font-size:9.5pt}.yr5 table{min-width:0}
+    .yr5 .yearblock{overflow:visible;margin-bottom:12px}.yr5 th,.yr5 td{padding:5px 3px}
+    .yr5 h2{font-size:14pt}.yr5 p{font-size:9pt}.yr5 h3{font-size:12pt}
+    .yr5 .intro{break-inside:avoid;break-after:avoid}}
+    </style><div class="yr5"><div class="intro"><h2>Overall Top 5 by Production Year</h2>
+    <p>All suppliers and lines within the selected dates. Each order counts once per code per year. Undated records are excluded. Ties are sorted by active months, then by code.</p></div>"""
+    for year,rows in data.groupby('Year'):
+        markup+=f"""<div class="yearblock"><h3>{year}</h3><table><colgroup>
+        <col style="width:7%"><col style="width:17%"><col style="width:23%"><col style="width:14%"><col style="width:31%"><col style="width:8%"></colgroup>
+        <thead><tr><th>Rank</th><th>Topcoat Code</th><th>Supplier</th><th>Color Group</th><th colspan="2">No. of Orders</th></tr></thead><tbody>"""
+        for _,pos,key,vendor,color,count,_ in rows.itertuples(index=False,name=None):
+            markup+=f'<tr><td>{pos}</td><td>{h(key)}</td><td>{h(vendor)}</td><td>{h(color)}</td><td><div class="rail"><i style="width:{count/peak*100:.4f}%"></i></div></td><td>{count:,}</td></tr>'
+        markup+='</tbody></table></div>'
+    return markup+'</div>'
+
+def report(x,a,scope,annual=None):
     """Report fixed-size lists from the full filtered ranking, with one chart per table."""
     h=lambda v:escape(str(v))
     last='Last Production Date'
@@ -197,6 +237,7 @@ def report(x,a,scope):
     for supplier,group in known.groupby(VENDOR,sort=True):
         html+=block(f'{supplier} — Top {min(5,len(group))} by order count',group.head(5))
     html+='</article>'
+    html+=annual_chart(annual_top5(x) if annual is None else annual)
     return (html+'</body></html>').encode('utf-8')
 
 def main():
@@ -269,6 +310,7 @@ def main():
     with st.sidebar:
         st.header('Filters')
         x=raw[raw[TYPE].eq(D)&raw[CODE].ne('')]
+        annual=annual_top5(x)
         for c in [VENDOR,RESIN,COLOR]:
             chosen=st.multiselect(c,sorted(x[c].unique()),placeholder='All')
             if chosen:
@@ -298,7 +340,7 @@ def main():
     for col,t,n in zip(st.columns(4),['Domestic Orders','Topcoat Codes','Identified Suppliers','Codes with 2+ Orders'],[x[ORDER].nunique(),len(a),known[VENDOR].nunique(),(a[N]>=2).sum()]):
         col.metric(t,f'{n:,}')
     st.caption('Supplier share is the percentage of a supplier’s distinct orders that include each code after filtering. An order can include multiple codes, so shares may total more than 100%.')
-    one,two,three=st.tabs(['Overall Ranking','Top Codes by Supplier','Order Details'])
+    one,year_tab,two,three=st.tabs(['Overall Ranking','Annual Top 5','Top Codes by Supplier','Order Details'])
     with one:
         minimum=st.number_input('Minimum orders per code',1,value=2,step=1)
         months=st.number_input('Minimum active months',0,value=0,step=1,disabled=valid.empty)
@@ -309,6 +351,10 @@ def main():
         st.dataframe(b,hide_index=True,width='stretch')
         export(b,'shortlist','shortlist')
         export(a,'full ranking','ranking')
+    with year_tab:
+        st.html(annual_chart(annual))
+        if not annual.empty:
+            export(annual,'annual top 5','annual_top5')
     with two:
         leaders=known[known[POS]==1].sort_values([VENDOR,CODE])
         st.caption('All codes tied for first place are included, even for suppliers with only one order. The minimums from Overall Ranking do not apply here.')
@@ -334,9 +380,9 @@ def main():
         st.dataframe(orders,hide_index=True,width='stretch')
         export(orders,'orders for this code','orders')
     st.divider()
-    st.caption('Report: top 20 overall and top 5 for each identified supplier. Sidebar filters apply. Chart size and shortlist minimums do not affect the report.')
+    st.caption('Report: top 20 overall and top 5 for each identified supplier. Annual Top 5 uses only the date filter after dummy exclusions. Chart size and shortlist minimums do not affect the report.')
     if st.checkbox('Prepare report'):
-        data=report(x,a,' | '.join(scope))
+        data=report(x,a,' | '.join(scope),annual)
         st.download_button('Download Report',data,'Domestic_Topcoat_Report.html','text/html')
 if __name__=='__main__':
     main()
