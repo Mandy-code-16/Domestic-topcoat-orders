@@ -136,9 +136,11 @@ def annual_top5(frame):
     first=valid.groupby(['Year',CODE,VENDOR,COLOR,ORDER],as_index=False)['_date'].min()
     first[MONTHS]=first['_date'].dt.month
     out=first.groupby(['Year',CODE,VENDOR,COLOR]).agg(**{N:(ORDER,'size'),MONTHS:(MONTHS,'nunique')}).reset_index()
+    latest=valid.groupby(['Year',CODE])['_date'].max().dt.strftime('%Y-%m-%d').rename('Last Production Date')
+    out=out.join(latest,on=['Year',CODE])
     out=out.sort_values(['Year',N,MONTHS,CODE],ascending=[True,False,False,True])
     out['Rank']=out.groupby('Year').cumcount()+1
-    return out.loc[out['Rank']<=5,['Year','Rank',CODE,VENDOR,COLOR,N,MONTHS]]
+    return out.loc[out['Rank']<=5,['Year','Rank',CODE,VENDOR,COLOR,N,MONTHS,'Last Production Date']]
 
 def annual_chart(data):
     if data.empty:
@@ -153,25 +155,74 @@ def annual_chart(data):
     .yr5 table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:610px;font:inherit}
     .yr5 th,.yr5 td{text-align:left;overflow-wrap:anywhere;border-bottom:1px solid #dae5eb;padding:7px 4px}
     .yr5 th{font-size:12px;color:#40596b;background:#f0f5f8}
-    .yr5 td:last-child{text-align:right;font-weight:bold}.yr5 .rail{background:#e2edf0}
+    .yr5 td:nth-last-child(2){text-align:right;font-weight:bold}.yr5 td:last-child{white-space:nowrap;text-align:right}.yr5 .rail{background:#e2edf0}
     .yr5 .rail i{display:block;border-top:13px solid #147d79}
     @media print{.yr5{padding:0;margin:10px 0;font-size:9.5pt}.yr5 table{min-width:0}
     .yr5 .yearblock{overflow:visible;margin-bottom:12px}.yr5 th,.yr5 td{padding:5px 3px}
     .yr5 h2{font-size:14pt}.yr5 p{font-size:9pt}.yr5 h3{font-size:12pt}
     .yr5 .intro{break-inside:avoid;break-after:avoid}}
     </style><div class="yr5"><div class="intro"><h2>Overall Top 5 by Production Year</h2>
-    <p>All suppliers and lines within the selected dates. Each order counts once per code per year. Undated records are excluded. Ties are sorted by active months, then by code.</p></div>"""
+    <p>Each order counts once per code per year. Undated records are excluded. Ties are sorted by active months, then by code.</p></div>"""
     for year,rows in data.groupby('Year'):
         markup+=f"""<div class="yearblock"><h3>{year}</h3><table><colgroup>
-        <col style="width:7%"><col style="width:17%"><col style="width:23%"><col style="width:14%"><col style="width:31%"><col style="width:8%"></colgroup>
-        <thead><tr><th>Rank</th><th>Topcoat Code</th><th>Supplier</th><th>Color Group</th><th colspan="2">No. of Orders</th></tr></thead><tbody>"""
-        for _,pos,key,vendor,color,count,_ in rows.itertuples(index=False,name=None):
-            markup+=f'<tr><td>{pos}</td><td>{h(key)}</td><td>{h(vendor)}</td><td>{h(color)}</td><td><div class="rail"><i style="width:{count/peak*100:.4f}%"></i></div></td><td>{count:,}</td></tr>'
+        <col style="width:7%"><col style="width:16%"><col style="width:20%"><col style="width:13%"><col style="width:20%"><col style="width:7%"><col style="width:17%"></colgroup>
+        <thead><tr><th>Rank</th><th>Topcoat Code</th><th>Supplier</th><th>Color Group</th><th colspan="2">Orders</th><th>Last Production Date</th></tr></thead><tbody>"""
+        for _,pos,key,vendor,color,count,_,latest in rows.itertuples(index=False,name=None):
+            markup+=f'<tr><td>{pos}</td><td>{h(key)}</td><td>{h(vendor)}</td><td>{h(color)}</td><td><div class="rail"><i style="width:{count/peak*100:.4f}%"></i></div></td><td>{count:,}</td><td>{h(latest)}</td></tr>'
         markup+='</tbody></table></div>'
     return markup+'</div>'
 
-def report(x,a,scope,annual=None):
-    """Report fixed-size lists from the full filtered ranking, with one chart per table."""
+GROUP_RANK='Color Rank'
+def supplier_colors(a):
+    valid=a[VENDOR].ne(UNKNOWN) & a[COLOR].isin(set(C.values())-{C['Y']})
+    d=a.loc[valid].sort_values([VENDOR,COLOR,N,MONTHS,CODE],ascending=[True,True,False,False,True]).copy()
+    d[GROUP_RANK]=d.groupby([VENDOR,COLOR]).cumcount()+1
+    return d.loc[d[GROUP_RANK]<=3,[VENDOR,COLOR,GROUP_RANK,CODE,RESIN,N,'Last Production Date']],a.loc[~valid].copy()
+
+def color_panel(d,missing):
+    html="""<style>
+    .sg9{background:#fff;color:#19384d;font:14px/1.35 Arial,sans-serif;margin:16px 0;overflow-x:auto}
+    .sg9 p{font-size:13px;color:#475b70;padding:6px 4px;margin:0;break-after:avoid}
+    .sg9 table{width:100%;table-layout:fixed;min-width:650px;border-collapse:collapse;margin:0 0 18px;font:inherit}
+    .sg9 thead{display:table-header-group}.sg9 th,.sg9 td{text-align:left;padding:6px 5px;border-bottom:1px solid #dae4e9;overflow-wrap:anywhere}
+    .sg9 thead tr:first-child th{background:#1b435d;color:white;font-size:16px;padding:8px}
+    .sg9 thead tr:last-child th{background:#e4f0f3;color:#21445b;font-weight:bold}
+    .sg9 tbody{break-inside:avoid;page-break-inside:avoid}
+    .sg9 tbody:nth-of-type(even){background:#f4f8fa}
+    .sg9 tbody th{color:#12655f;vertical-align:middle}.sg9 .v{text-align:right;font-weight:bold}
+    .sg9 .rail{background:#deeaee}.sg9 .rail i{display:block;border-top:12px solid #147d79}
+    @media print{.sg9{overflow:visible;font-size:9pt;margin:8px 0}
+    .sg9 table{min-width:0;margin-bottom:12px}.sg9 th,.sg9 td{padding:4px 3px}
+    .sg9 thead tr:first-child th{font-size:11pt;padding:5px}.sg9 p{font-size:9pt}}
+    </style><div class="sg9"><p>Top 3 codes per supplier and color group by distinct domestic orders. Ties are sorted by active months, then by code. Bars use the same scale within each supplier.</p>"""
+    if missing:
+        html+=f'<p>Codes excluded from this section due to an unverified supplier or color group: {missing}.</p>'
+    for supplier,group in d.groupby(VENDOR,sort=True):
+        peak=group[N].max()
+        html+=f"""<table><colgroup><col style="width:15%"><col style="width:7%"><col style="width:17%"><col style="width:10%"><col style="width:26%"><col style="width:8%"><col style="width:17%"></colgroup>
+        <thead><tr><th colspan="7">{escape(supplier)} — Top 3 by Color Group</th></tr>
+        <tr><th>Color Group</th><th>Rank</th><th>Topcoat Code</th><th>Resin</th><th colspan="2">Orders</th><th>Last Production Date</th></tr></thead>"""
+        for color,rows in group.groupby(COLOR,sort=True):
+            html+='<tbody>'
+            for _,_,pos,key,resin,num,date in rows.itertuples(index=False,name=None):
+                html+='<tr>'
+                if pos==1:
+                    html+=f'<th scope="rowgroup" rowspan="{len(rows)}">{escape(color)}</th>'
+                shown='—' if pd.isna(date) else escape(str(date))
+                html+=f'<td>{pos}</td><td>{escape(key)}</td><td>{escape(resin)}</td><td><div class="rail"><i style="width:{num/peak*100:.4f}%"></i></div></td><td class="v">{num:,}</td><td>{shown}</td></tr>'
+            html+='</tbody>'
+        html+='</table>'
+    return html+'</div>'
+
+def period_text(frame):
+    dates=frame['_date'].dropna()
+    if dates.empty:
+        return 'No valid production dates'
+    return f'{dates.min():%Y-%m-%d} to {dates.max():%Y-%m-%d}'
+
+def report(x,scope):
+    a=rank(x)
+
     h=lambda v:escape(str(v))
     last='Last Production Date'
     columns=['Overall Rank',VENDOR,POS,CODE,RESIN,COLOR,N,last]
@@ -188,18 +239,9 @@ def report(x,a,scope,annual=None):
         head=''.join(f'<th>{h(names.get(c,c))}</th>' for c in fields)
         body=''.join('<tr>'+''.join('<td>'+('—' if pd.isna(v) else h(v))+'</td>' for v in row)+'</tr>'
                      for row in rows[fields].itertuples(index=False,name=None))
-        compact=''
-        if not overall:
-            chart_rows=[]
-            for row in rows[fields].itertuples(index=False,name=None):
-                pos,key,resin,color,num,date=row
-                date='—' if pd.isna(date) else h(date)
-                chart_rows.append(f'<tr><td>{pos}</td><td>{h(key)}</td><td>{h(resin)}</td><td>{h(color)}</td><td><div class="track"><i style="width:{100*num/peak:.4f}%"></i></div></td><td>{num:,}</td><td>{date}</td></tr>')
-            compact=f"""<table class="data compact"><colgroup><col style="width:7%"><col style="width:17%"><col style="width:11%"><col style="width:15%"><col style="width:26%"><col style="width:8%"><col style="width:16%"></colgroup>
-            <thead><tr><th>Rank</th><th>Topcoat Code</th><th>Resin</th><th>Color Group</th><th colspan="2">No. of Orders</th><th>Last Production</th></tr></thead><tbody>{''.join(chart_rows)}</tbody></table>"""
         return f"""<section><h2>{h(title)}</h2>
         <table class="bars" aria-label="Distinct domestic orders per code"><tbody>{chart}</tbody></table>
-        <table class="data"><colgroup>{colgroup}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{compact}</section>"""
+        <table class="data"><colgroup>{colgroup}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>"""
     html="""<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Domestic orders by topcoat code</title>
@@ -215,29 +257,27 @@ def report(x,a,scope,annual=None):
     .data tr:nth-child(even){background:#eef5f7}
     .data td:nth-last-child(2),.data th:nth-last-child(2){text-align:right}
     .data td:last-child{white-space:nowrap}.bars td:first-child{overflow-wrap:anywhere}
-    .compact{display:none}
+
     @page{size:A4 portrait;margin:10mm}
     @media print{*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
     body{margin:0;padding:0;font-size:10pt}h1{font-size:16pt;padding-bottom:4px}h2{font-size:12pt;margin:12px 0 6px}
     table{min-width:0;font-size:9pt}.bars td{padding:1px 0}.bars i{border-width:8px}
     .data{margin:9px 0}.data td,.data th{padding:2px 3px}
     section{overflow:visible}tr,h2{break-inside:avoid}h2{break-after:avoid}
-    article section{break-inside:avoid;page-break-inside:avoid;padding:1.5mm 0}
-    article h2{margin:5px 0 6px;font-size:11pt}
-    article table:not(.compact){display:none}
-    article .compact{display:table;font-size:9pt;margin:0}
-    .compact td,.compact th{padding:4px 5px}
-    .compact th:nth-last-child(2){text-align:left}
-    .track{background:#deeaee}.track i{display:block;border-top:10px solid #117b76}
     }
     </style></head><body><h1>Domestic orders by topcoat code</h1>"""
+    resin=x[RESIN].unique()
+    if len(resin)!=1:
+        raise ValueError('Select one resin system per report.')
+    html+=f'<p><strong>Resin System: {h(resin[0])} &nbsp; / &nbsp; Analysis Period: {period_text(x)}</strong></p>'
+    missing=int(x['_date'].isna().sum())
+    if missing:
+        html+=f'<p>{missing:,} undated rows included in overall counts only where applicable. Annual rankings use dated records only.</p>'
     html+=f'<p>{h(scope)}</p><strong>{x[ORDER].nunique():,} domestic orders &nbsp; / &nbsp; {len(a):,} codes &nbsp; / &nbsp; {known[VENDOR].nunique()} identified suppliers</strong>'
     html+=block(f'Top {min(20,len(a))} topcoat codes by order count',a.head(20),True)
-    html+='<article>'
-    for supplier,group in known.groupby(VENDOR,sort=True):
-        html+=block(f'{supplier} — Top {min(5,len(group))} by order count',group.head(5))
-    html+='</article>'
-    html+=annual_chart(annual_top5(x) if annual is None else annual)
+    leaders,unverified=supplier_colors(a)
+    html+=color_panel(leaders,len(unverified))
+    html+=annual_chart(annual_top5(x))
     return (html+'</body></html>').encode('utf-8')
 
 def main():
@@ -304,7 +344,7 @@ def main():
             if len(dates)!=2:
                 st.info('Select both a start date and an end date.')
                 st.stop()
-            scope.append(f"Production dates: {dates[0]} to {dates[1]}")
+            scope.append(f"Selected range: {dates[0]} to {dates[1]}")
             raw=raw[raw['_date'].between(pd.Timestamp(dates[0]),pd.Timestamp(dates[1]))]
             st.caption('The date filter excludes rows without a valid production date.')
     with st.sidebar:
@@ -314,7 +354,8 @@ def main():
         for c in [VENDOR,RESIN,COLOR]:
             chosen=st.multiselect(c,sorted(x[c].unique()),placeholder='All')
             if chosen:
-                scope.append(c+": "+", ".join(chosen))
+                if c!=RESIN:
+                    scope.append(c+": "+", ".join(chosen))
                 x=x[x[c].isin(chosen)]
         top=st.slider('Top codes to display',1,30,10)
     with st.expander('Check input data by line',expanded=x.empty):
@@ -340,7 +381,7 @@ def main():
     for col,t,n in zip(st.columns(4),['Domestic Orders','Topcoat Codes','Identified Suppliers','Codes with 2+ Orders'],[x[ORDER].nunique(),len(a),known[VENDOR].nunique(),(a[N]>=2).sum()]):
         col.metric(t,f'{n:,}')
     st.caption('Supplier share is the percentage of a supplier’s distinct orders that include each code after filtering. An order can include multiple codes, so shares may total more than 100%.')
-    one,year_tab,two,three=st.tabs(['Overall Ranking','Annual Top 5','Top Codes by Supplier','Order Details'])
+    one,year_tab,two,three=st.tabs(['Overall Ranking','Annual Top 5','Top 3 by Supplier & Color','Order Details'])
     with one:
         minimum=st.number_input('Minimum orders per code',1,value=2,step=1)
         months=st.number_input('Minimum active months',0,value=0,step=1,disabled=valid.empty)
@@ -356,17 +397,15 @@ def main():
         if not annual.empty:
             export(annual,'annual top 5','annual_top5')
     with two:
-        leaders=known[known[POS]==1].sort_values([VENDOR,CODE])
-        st.caption('All codes tied for first place are included, even for suppliers with only one order. The minimums from Overall Ranking do not apply here.')
-        if len(leaders):
-            st.dataframe(leaders[[VENDOR,CODE,RESIN,COLOR,N,MONTHS,SHARE]],hide_index=True,width='stretch')
-            export(leaders,'top codes by supplier','leaders')
-            vendor=st.selectbox('Supplier details',sorted(leaders[VENDOR].unique()))
-            detail=known[known[VENDOR]==vendor]
-            plot(detail.head(top))
-            st.dataframe(detail,hide_index=True,width='stretch')
+        leaders,unverified=supplier_colors(a)
+        if not leaders.empty:
+            export(leaders,'top 3 by supplier and color','supplier_color_top3')
+            st.html(color_panel(leaders,len(unverified)))
         else:
-            st.warning('No suppliers identified. Check the character positions in the topcoat code settings.')
+            st.info('No verified supplier and color combinations match the filters.')
+        if len(unverified):
+            with st.expander('Review unclassified codes'):
+                st.dataframe(unverified[[VENDOR,COLOR,CODE,RESIN,N]],hide_index=True,width='stretch')
     with three:
         code=st.selectbox('Topcoat code',a[CODE].tolist())
         detail=x[x[CODE]==code]
@@ -380,9 +419,17 @@ def main():
         st.dataframe(orders,hide_index=True,width='stretch')
         export(orders,'orders for this code','orders')
     st.divider()
-    st.caption('Report: top 20 overall and top 5 for each identified supplier. Annual Top 5 uses only the date filter after dummy exclusions. Chart size and shortlist minimums do not affect the report.')
+    st.subheader('Export Report')
+    available=sorted(x[RESIN].unique(),key=lambda name:(name==UNKNOWN,name))
+    resin=st.selectbox('Report resin system',available)
+    selected=x.loc[x[RESIN].eq(resin)].copy()
+    st.caption(f'Analysis Period: {period_text(selected)}  |  {selected[ORDER].nunique():,} orders  |  {selected[CODE].nunique():,} codes')
+    st.caption('One resin per report. All three rankings use the selected resin and sidebar filters. The analysis period covers the earliest and latest valid production dates.')
+    if resin==UNKNOWN:
+        st.warning('These codes have no recognized resin. This report is for review.')
     if st.checkbox('Prepare report'):
-        data=report(x,a,' | '.join(scope),annual)
-        st.download_button('Download Report',data,'Domestic_Topcoat_Report.html','text/html')
+        data=report(selected,' | '.join(scope))
+        name='Domestic_Topcoat_'+resin+'_'+period_text(selected).replace(' ','_')+'.html'
+        st.download_button('Download Report',data,name,'text/html')
 if __name__=='__main__':
     main()
