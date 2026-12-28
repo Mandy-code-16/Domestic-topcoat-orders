@@ -148,9 +148,18 @@ def report(x,a,scope):
         head=''.join(f'<th>{h(names.get(c,c))}</th>' for c in fields)
         body=''.join('<tr>'+''.join('<td>'+('—' if pd.isna(v) else h(v))+'</td>' for v in row)+'</tr>'
                      for row in rows[fields].itertuples(index=False,name=None))
+        compact=''
+        if not overall:
+            chart_rows=[]
+            for row in rows[fields].itertuples(index=False,name=None):
+                pos,key,resin,color,num,date=row
+                date='—' if pd.isna(date) else h(date)
+                chart_rows.append(f'<tr><td>{pos}</td><td>{h(key)}</td><td>{h(resin)}</td><td>{h(color)}</td><td><div class="track"><i style="width:{100*num/peak:.4f}%"></i></div></td><td>{num:,}</td><td>{date}</td></tr>')
+            compact=f"""<table class="data compact"><colgroup><col style="width:7%"><col style="width:17%"><col style="width:11%"><col style="width:15%"><col style="width:26%"><col style="width:8%"><col style="width:16%"></colgroup>
+            <thead><tr><th>Rank</th><th>Topcoat Code</th><th>Resin</th><th>Color Group</th><th colspan="2">No. of Orders</th><th>Last Production</th></tr></thead><tbody>{''.join(chart_rows)}</tbody></table>"""
         return f"""<section><h2>{h(title)}</h2>
         <table class="bars" aria-label="Distinct domestic orders per code"><tbody>{chart}</tbody></table>
-        <table class="data"><colgroup>{colgroup}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></section>"""
+        <table class="data"><colgroup>{colgroup}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{compact}</section>"""
     html="""<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Domestic orders by topcoat code</title>
@@ -166,25 +175,28 @@ def report(x,a,scope):
     .data tr:nth-child(even){background:#eef5f7}
     .data td:nth-last-child(2),.data th:nth-last-child(2){text-align:right}
     .data td:last-child{white-space:nowrap}.bars td:first-child{overflow-wrap:anywhere}
+    .compact{display:none}
     @page{size:A4 portrait;margin:10mm}
     @media print{*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
     body{margin:0;padding:0;font-size:10pt}h1{font-size:16pt;padding-bottom:4px}h2{font-size:12pt;margin:12px 0 6px}
     table{min-width:0;font-size:9pt}.bars td{padding:1px 0}.bars i{border-width:8px}
     .data{margin:9px 0}.data td,.data th{padding:2px 3px}
     section{overflow:visible}tr,h2{break-inside:avoid}h2{break-after:avoid}
-    article{break-before:page}article section{break-inside:avoid;padding:4mm 0}
-    article table{font-size:10pt}article .data td,article .data th{padding:5px}article .bars td{padding:4px 0}}
+    article section{break-inside:avoid;page-break-inside:avoid;padding:1.5mm 0}
+    article h2{margin:5px 0 6px;font-size:11pt}
+    article table:not(.compact){display:none}
+    article .compact{display:table;font-size:9pt;margin:0}
+    .compact td,.compact th{padding:4px 5px}
+    .compact th:nth-last-child(2){text-align:left}
+    .track{background:#deeaee}.track i{display:block;border-top:10px solid #117b76}
+    }
     </style></head><body><h1>Domestic orders by topcoat code</h1>"""
     html+=f'<p>{h(scope)}</p><strong>{x[ORDER].nunique():,} domestic orders &nbsp; / &nbsp; {len(a):,} codes &nbsp; / &nbsp; {known[VENDOR].nunique()} identified suppliers</strong>'
     html+=block(f'Top {min(20,len(a))} topcoat codes by order count',a.head(20),True)
-    for i,(supplier,group) in enumerate(known.groupby(VENDOR,sort=True)):
-        if i%2==0:
-            html+='<article>'
+    html+='<article>'
+    for supplier,group in known.groupby(VENDOR,sort=True):
         html+=block(f'{supplier} — Top {min(5,len(group))} by order count',group.head(5))
-        if i%2==1:
-            html+='</article>'
-    if known[VENDOR].nunique()%2:
-        html+='</article>'
+    html+='</article>'
     return (html+'</body></html>').encode('utf-8')
 
 def main():
